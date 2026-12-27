@@ -1,6 +1,6 @@
 # Secure Clipboard
 
-A small, lightweight clipboard history app for Apple Silicon Macs. History is locked behind Touch ID and is only ever kept encrypted in memory.
+A small, lightweight clipboard history app for Apple Silicon Macs. It keeps the text and images you copy, including screenshots. History is locked behind Touch ID and is only ever kept encrypted in memory.
 
 > [!WARNING]
 > **Disclaimer: I'm a vibecoder, not a security expert.** This app was built with the help of AI tools and has not been professionally audited. It is provided as-is, without any warranty (see [LICENSE](LICENSE)). **If you use it, you do so at your own risk and are responsible for any consequences**, including for any sensitive data you copy while it's running.
@@ -12,6 +12,12 @@ A small, lightweight clipboard history app for Apple Silicon Macs. History is lo
 **[Download the latest version for Mac](https://github.com/prigat-a/SecureClippy/releases/latest/download/SecureClipboard.zip)** (Apple Silicon, macOS 12+). The [landing page](https://prigat-a.github.io/SecureClippy/) has install steps.
 
 Every change to the app on `main` is built and published automatically as a new [release](https://github.com/prigat-a/SecureClippy/releases), so that link always gets the newest build.
+
+Releases after 1.0.2 include a signed record of how they were built. To check that your download was built by this repository, and not changed since, use the [GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify SecureClipboard.zip --repo prigat-a/SecureClippy
+```
 
 ## 🙏 Help wanted
 
@@ -28,9 +34,10 @@ Any feedback, big or small, is welcome. Thank you!
 
 - Lives in the **menu bar**, with no window and no Dock icon
 - Click the icon, or press **⌘⇧V** in any app, for a dropdown of your history; pick an entry to paste it
-- Clipboard history (text) with clear-all and manual lock
+- Keeps **text and images**; images show a thumbnail and their size, and paste back at full quality
+- Clear-all and manual lock
 - Unlock with Touch ID, or the account password if Touch ID isn't available
-- Every entry encrypted with AES-256-GCM; text is decrypted only to show or copy it
+- Every entry encrypted with AES-256-GCM; it's decrypted only to show or copy it
 - Skips items that password managers mark as concealed or transient
 - Locks itself after a period of inactivity you choose (default 5 minutes), and whenever the screen locks or the Mac sleeps
 - Entries expire after 24 hours; history is capped at 200 items
@@ -77,16 +84,43 @@ Because `build-app.sh` signs ad-hoc, macOS treats every rebuild as a new app. Af
 ## How it works
 
 - The pasteboard's `changeCount` is checked every 0.5 s. Contents are only read when it changes, and the timer has tolerance so macOS can batch its wakeups.
-- Each new text entry is sealed with AES-GCM using a random 256-bit key created at launch and held only in memory. Only the ciphertext and a SHA-256 digest (used to skip duplicates) are kept.
+- Each new entry (text, or an image as PNG plus a small thumbnail) is sealed with AES-GCM using a random 256-bit key created at launch and held only in memory. Only the ciphertext and a SHA-256 digest (used to skip duplicates) are kept.
 - Nothing is written to disk. Quitting the app throws away the key and the whole history.
 - Copying continues to be recorded while the app is locked (that's the point of a clipboard manager), but entries can't be viewed until you unlock.
 - Failed-attempt limits and lockout are handled by macOS's LocalAuthentication.
 
+## Security checks
+
+Automatic, on GitHub:
+
+- **Dependencies:** the app uses only Apple's own frameworks, no third-party libraries. Dependabot watches the GitHub Actions used to build it.
+- **Secrets:** GitHub scans the repository for known kinds of leaked keys and tokens, and blocks pushes that contain them.
+- **Build workflows:** CodeQL scans them on every change and once a week. The actions they use are pinned to exact commits.
+- **Changes to `main`:** need a pull request and a passing build.
+- **Downloads:** releases after 1.0.2 carry a signed record of the commit and workflow that built them.
+
+Run by hand:
+
+- **App code:** the Swift code is scanned with [CodeQL](https://codeql.github.com)'s security rules. Last run on 27 December 2026, with no findings.
+- **Git history and workflows:** scanned with [gitleaks](https://github.com/gitleaks/gitleaks) and [zizmor](https://github.com/zizmorcore/zizmor). You can run both yourself:
+
+```bash
+gitleaks git .
+```
+
+```bash
+zizmor .github/workflows
+```
+
+These tools look for known kinds of mistakes. They don't replace a professional audit, which this app hasn't had.
+
 ## Limitations
 
 - The key lives in the same process as the ciphertext, so encryption protects against casual memory inspection and crash dumps, not against an attacker who can read the app's memory while it runs.
-- Decrypted text shown in the UI is a normal Swift `String` and can't be reliably wiped from memory.
-- Text only; images and files aren't recorded.
+- Decrypted text and thumbnails shown in the UI are normal Swift and AppKit objects and can't be reliably wiped from memory.
+- Files copied in Finder aren't recorded, only their names.
+- When an app copies both text and a picture of it (Word, Excel), only the text is kept.
+- Images over 50 MB are skipped, and the oldest images are dropped once they total more than 200 MB, because everything is kept in memory.
 
 ## License
 

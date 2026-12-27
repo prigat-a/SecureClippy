@@ -1,12 +1,14 @@
 import Foundation
 import CryptoKit
 import AppKit
+import ImageIO
 
 /// Watches the general pasteboard and keeps an in-memory, encrypted history.
 ///
 /// Plaintext is never stored: each entry holds only its AES-GCM ciphertext and a
-/// SHA-256 digest (used to skip duplicates). Text is decrypted on demand, only
-/// when the unlocked UI shows it or copies it back to the pasteboard.
+/// SHA-256 digest (used to skip duplicates). Text and images are decrypted on
+/// demand, only when the unlocked UI shows them or copies them back to the
+/// pasteboard.
 final class ClipboardManager {
     private(set) var clipboardItems: [ClipboardItem] = []
 
@@ -14,6 +16,12 @@ final class ClipboardManager {
     let maxItemAge: TimeInterval = 24 * 60 * 60
     /// Upper bound on history length, so memory doesn't grow without limit.
     let maxItemCount = 200
+    /// Images are much bigger than text, so they also get size limits: larger
+    /// ones are skipped, and the oldest are dropped when the total is exceeded.
+    let maxImageBytes = 50 * 1024 * 1024
+    let maxTotalImageBytes = 200 * 1024 * 1024
+    /// Longest side of the menu thumbnail, in pixels.
+    private let thumbnailPixels = 240
 
     /// Pasteboard types that password managers and other apps use to say
     /// "don't record this" (see nspasteboard.org).
@@ -25,12 +33,13 @@ final class ClipboardManager {
     ]
 
     private let encryptionKey = SymmetricKey(size: .bits256)
-    private let pasteboard = NSPasteboard.general
+    private let pasteboard: NSPasteboard
     private var lastChangeCount: Int
     private var pollTimer: Timer?
     private var cleanupTimer: Timer?
 
-    init() {
+    init(pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
         // Start from the current state so whatever was already on the
         // clipboard at launch isn't recorded (and isn't cleared either).
         lastChangeCount = pasteboard.changeCount
@@ -61,35 +70,105 @@ final class ClipboardManager {
         lastChangeCount = changeCount
 
         if let types = pasteboard.types, !Self.ignoredTypes.isDisjoint(with: types) { return }
-        guard let string = pasteboard.string(forType: .string), !string.isEmpty else { return }
 
-        let plaintext = Data(string.utf8)
+        let string = pasteboard.string(forType: .string) ?? ""
+        if shouldRecordImage(insteadOf: string), let png = pngFromPasteboard() {
+            recordImage(png)
+        } else if !string.isEmpty {
+            record(Data(string.utf8), kind: .text)
+        }
+    }
+
+    /// Text wins when both are present: Word, Excel and others attach a picture
+    /// of the copied text, and Finder attaches a file's icon. The exception is
+    /// an image copied in a browser, whose only text is the image's address.
+    private func shouldRecordImage(insteadOf string: String) -> Bool {
+        guard let types = pasteboard.types, !types.contains(.fileURL),
+              types.contains(.png) || types.contains(.tiff) else { return false }
+        if string.isEmpty { return true }
+        guard !string.contains(where: \.isWhitespace) else { return false }
+        return ["http://", "https://", "data:image/"].contains { string.lowercased().hasPrefix($0) }
+    }
+
+    /// The copied image as PNG. TIFF is converted because it's usually uncompressed.
+    private func pngFromPasteboard() -> Data? {
+        if let png = pasteboard.data(forType: .png), !png.isEmpty { return png }
+        guard let tiff = pasteboard.data(forType: .tiff) else { return nil }
+        return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+    }
+
+    private func recordImage(_ png: Data) {
+        guard png.count <= maxImageBytes,
+              let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return }
+
+        // A small encrypted thumbnail keeps the menu from decrypting and
+        // decoding every full-size image each time it opens.
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: thumbnailPixels,
+        ]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let thumbnailPNG = NSBitmapImageRep(cgImage: thumbnail).representation(using: .png, properties: [:]),
+              let sealedThumbnail = seal(thumbnailPNG) else { return }
+        record(png, kind: .image(width: width, height: height, encryptedThumbnail: sealedThumbnail))
+    }
+
+    private func record(_ plaintext: Data, kind: ClipboardItem.Kind) {
         let digest = Data(SHA256.hash(data: plaintext))
 
-        // Copying the same text again moves it to the top instead of duplicating it.
+        // Copying the same thing again moves it to the top instead of duplicating it.
         clipboardItems.removeAll { $0.digest == digest }
 
-        guard let sealed = try? AES.GCM.seal(plaintext, using: encryptionKey).combined else { return }
-        clipboardItems.insert(ClipboardItem(encryptedContent: sealed, digest: digest), at: 0)
+        guard let sealed = seal(plaintext) else { return }
+        clipboardItems.insert(ClipboardItem(kind: kind, encryptedContent: sealed, digest: digest), at: 0)
 
         if clipboardItems.count > maxItemCount {
             clipboardItems.removeLast(clipboardItems.count - maxItemCount)
         }
+        var imageBytes = 0
+        clipboardItems.removeAll { item in
+            guard case .image = item.kind else { return false }
+            imageBytes += item.encryptedContent.count
+            return imageBytes > maxTotalImageBytes
+        }
+    }
+
+    // MARK: - Encryption
+
+    private func seal(_ plaintext: Data) -> Data? {
+        try? AES.GCM.seal(plaintext, using: encryptionKey).combined
+    }
+
+    private func open(_ sealed: Data) -> Data? {
+        guard let box = try? AES.GCM.SealedBox(combined: sealed) else { return nil }
+        return try? AES.GCM.open(box, using: encryptionKey)
     }
 
     // MARK: - Access
 
-    /// Decrypts an entry's text. Returns nil if the ciphertext can't be opened.
-    func content(of item: ClipboardItem) -> String? {
-        guard let box = try? AES.GCM.SealedBox(combined: item.encryptedContent),
-              let data = try? AES.GCM.open(box, using: encryptionKey) else { return nil }
+    /// Decrypts a text entry. Returns nil for images, or if the ciphertext can't be opened.
+    func text(of item: ClipboardItem) -> String? {
+        guard case .text = item.kind, let data = open(item.encryptedContent) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
+    /// Decrypts an image entry's thumbnail. Returns nil for text.
+    func thumbnail(of item: ClipboardItem) -> NSImage? {
+        guard case .image(_, _, let encryptedThumbnail) = item.kind,
+              let data = open(encryptedThumbnail) else { return nil }
+        return NSImage(data: data)
+    }
+
     func copyToClipboard(_ item: ClipboardItem) {
-        guard let string = content(of: item) else { return }
+        guard let data = open(item.encryptedContent) else { return }
         pasteboard.clearContents()
-        pasteboard.setString(string, forType: .string)
+        switch item.kind {
+        case .text: pasteboard.setData(data, forType: .string)
+        case .image: pasteboard.setData(data, forType: .png)
+        }
         // Our own write isn't new history; just bump the entry to the top.
         lastChangeCount = pasteboard.changeCount
         if let index = clipboardItems.firstIndex(where: { $0.id == item.id }) {
@@ -112,9 +191,16 @@ final class ClipboardManager {
 }
 
 struct ClipboardItem: Identifiable {
+    enum Kind {
+        case text
+        /// Size in pixels, shown in the menu. The full image is `encryptedContent`, as PNG.
+        case image(width: Int, height: Int, encryptedThumbnail: Data)
+    }
+
     let id = UUID()
+    let kind: Kind
     let encryptedContent: Data
-    /// SHA-256 of the plaintext, for de-duplication without keeping the text.
+    /// SHA-256 of the plaintext, for de-duplication without keeping the plaintext.
     let digest: Data
     let timestamp = Date()
 }
