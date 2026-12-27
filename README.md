@@ -13,6 +13,12 @@ A small, lightweight clipboard history app for Apple Silicon Macs. History is lo
 
 Every change to the app on `main` is built and published automatically as a new [release](https://github.com/prigat-a/SecureClippy/releases), so that link always gets the newest build.
 
+Releases after 1.0.2 include a signed record of how they were built. To check that your download was built by this repository, and not changed since, use the [GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify SecureClipboard.zip --repo prigat-a/SecureClippy
+```
+
 ## 🙏 Help wanted
 
 A clipboard manager sees everything you copy, so it should be checked by more eyes than mine. If you know Swift, macOS or security, I'd really appreciate your help:
