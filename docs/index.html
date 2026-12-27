@@ -203,6 +203,7 @@
     </a>
     <nav>
       <a href="#features">Features</a>
+      <a href="#security">Security</a>
       <a href="#install">Install</a>
       <a href="#help">Help out</a>
       <a href="https://github.com/prigat-a/SecureClippy">GitHub</a>
@@ -298,6 +299,46 @@
           <p>A native Apple Silicon app under 200&nbsp;KB. No window, no Dock icon, about 0% CPU while idle.</p>
         </div>
       </div>
+    </div>
+  </section>
+
+  <section id="security">
+    <div class="wrap">
+      <h2>How it's checked</h2>
+      <p class="sub">The code is public, and these checks look for problems in it.</p>
+      <div class="grid">
+        <div class="card">
+          <div class="icon">🔎</div>
+          <h3>Code scanning</h3>
+          <p>The app's code is scanned with CodeQL's security rules. Last scan: 27 December 2026, no findings.</p>
+        </div>
+        <div class="card">
+          <div class="icon">📦</div>
+          <h3>No third-party libraries</h3>
+          <p>The app uses only Apple's own frameworks. Dependabot watches the tools that build it.</p>
+        </div>
+        <div class="card">
+          <div class="icon">🔑</div>
+          <h3>Secret scanning</h3>
+          <p>GitHub checks the code for known kinds of leaked keys and tokens, and blocks them before they get in.</p>
+        </div>
+        <div class="card">
+          <div class="icon">🚧</div>
+          <h3>Protected changes</h3>
+          <p>Every change to the main code needs a pull request and a build that passes.</p>
+        </div>
+        <div class="card">
+          <div class="icon">📌</div>
+          <h3>Pinned build steps</h3>
+          <p>Each outside tool in the build is locked to an exact version, so nobody can swap it unnoticed.</p>
+        </div>
+        <div class="card">
+          <div class="icon">🧾</div>
+          <h3>Verifiable downloads</h3>
+          <p>Releases after 1.0.2 carry a signed record of the exact code they were built from. <a href="https://github.com/prigat-a/SecureClippy#%EF%B8%8F-download">Check yours</a>.</p>
+        </div>
+      </div>
+      <p class="sub" style="margin: 24px 0 0;">Automated checks catch known kinds of mistakes. They don't replace a professional audit, which this app hasn't had. <a href="https://github.com/prigat-a/SecureClippy#security-checks">Full details</a></p>
     </div>
   </section>
 

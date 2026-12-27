@@ -83,6 +83,31 @@ Because `build-app.sh` signs ad-hoc, macOS treats every rebuild as a new app. Af
 - Copying continues to be recorded while the app is locked (that's the point of a clipboard manager), but entries can't be viewed until you unlock.
 - Failed-attempt limits and lockout are handled by macOS's LocalAuthentication.
 
+## Security checks
+
+Automatic, on GitHub:
+
+- **Dependencies:** the app uses only Apple's own frameworks, no third-party libraries. Dependabot watches the GitHub Actions used to build it.
+- **Secrets:** GitHub scans the repository for known kinds of leaked keys and tokens, and blocks pushes that contain them.
+- **Build workflows:** CodeQL scans them on every change and once a week. The actions they use are pinned to exact commits.
+- **Changes to `main`:** need a pull request and a passing build.
+- **Downloads:** releases after 1.0.2 carry a signed record of the commit and workflow that built them.
+
+Run by hand:
+
+- **App code:** the Swift code is scanned with [CodeQL](https://codeql.github.com)'s security rules. Last run on 27 December 2026, with no findings.
+- **Git history and workflows:** scanned with [gitleaks](https://github.com/gitleaks/gitleaks) and [zizmor](https://github.com/zizmorcore/zizmor). You can run both yourself:
+
+```bash
+gitleaks git .
+```
+
+```bash
+zizmor .github/workflows
+```
+
+These tools look for known kinds of mistakes. They don't replace a professional audit, which this app hasn't had.
+
 ## Limitations
 
 - The key lives in the same process as the ciphertext, so encryption protects against casual memory inspection and crash dumps, not against an attacker who can read the app's memory while it runs.
