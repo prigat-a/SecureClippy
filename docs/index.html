@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Secure Clipboard for Mac</title>
-<meta name="description" content="A tiny, private clipboard history for Apple Silicon Macs. Press ⌘⇧V anywhere, unlock with Touch ID, paste. Encrypted, in memory only.">
+<meta name="description" content="A tiny, private clipboard history for text and images on Apple Silicon Macs. Press ⌘⇧V anywhere, unlock with Touch ID, paste. Encrypted, in memory only.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔐</text></svg>">
 <style>
   :root {
@@ -119,6 +119,13 @@
   .mock-list li.head { color: var(--muted); font-size: 12px; padding-top: 4px; padding-bottom: 2px; }
   .mock-list li.sep { padding: 0; margin: 5px 10px; border-top: 1px solid var(--border); border-radius: 0; }
   .mock-list .n { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .mock-list li.img { align-items: center; }
+  .mock-list .thumb {
+    flex: none; width: 58px; height: 36px; border-radius: 4px; border: 1px solid var(--border);
+    background: radial-gradient(circle at 74% 30%, #ffe29a 0 5px, transparent 6px),
+      linear-gradient(155deg, transparent 58%, #2f6b4f 59%), linear-gradient(205deg, transparent 52%, #3f8a66 53%),
+      linear-gradient(#7db9f2, #d6ebff);
+  }
   .mock-list .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* Sections */
@@ -209,7 +216,7 @@
       <h1>Your clipboard history, locked&nbsp;tight.</h1>
       <p class="lede">
         It lives in your menu bar. Press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>V</kbd> in any app, unlock with
-        Touch ID, and paste anything you copied today. Encrypted, kept in memory only, and gone when you quit.
+        Touch ID, and paste any text or image you copied today. Encrypted, kept in memory only, and gone when you quit.
       </p>
       <div class="cta">
         <a class="btn download" href="https://github.com/prigat-a/SecureClippy/releases/latest/download/SecureClipboard.zip">
@@ -233,7 +240,7 @@
       <ul class="mock-list">
         <li class="head">History</li>
         <li class="sel"><span class="t">Meeting moved to 3:30, same room</span><span class="n">1</span></li>
-        <li><span class="t">https://example.com/invoice/2026-11</span><span class="n">2</span></li>
+        <li class="img"><span class="thumb"></span><span class="t">Image, 1440 × 900</span><span class="n">2</span></li>
         <li><span class="t">git commit -m "fix login redirect"</span><span class="n">3</span></li>
         <li><span class="t">Shipping address: 12 Example St.</span><span class="n">4</span></li>
         <li><span class="t">11 – 20</span><span class="n">›</span></li>
@@ -266,6 +273,11 @@
           <p>Click the menu bar icon, or press ⌘⇧V and the same menu drops down at your pointer. Click an entry or press its number to paste it into the app you're using.</p>
         </div>
         <div class="card">
+          <div class="icon">🖼️</div>
+          <h3>Text and images</h3>
+          <p>Screenshots and copied pictures are saved next to your text, with a thumbnail in the menu, and paste back at full quality. Files copied in Finder are saved by name only.</p>
+        </div>
+        <div class="card">
           <div class="icon">👆</div>
           <h3>Touch ID lock</h3>
           <p>History stays locked until you unlock it with Touch ID or your Mac password. You choose when it locks again: every time, after a few idle minutes, or only when your Mac locks or sleeps.</p>
@@ -273,17 +285,12 @@
         <div class="card">
           <div class="icon">🔐</div>
           <h3>Encrypted in memory</h3>
-          <p>Each entry is sealed with AES-256-GCM. Nothing is written to disk, and quitting the app throws the key away.</p>
+          <p>Every entry, text or image, is sealed with AES-256-GCM. Nothing is written to disk, and quitting the app throws the key away. Entries expire after 24 hours, and the history keeps at most 200 items.</p>
         </div>
         <div class="card">
           <div class="icon">🙈</div>
           <h3>Skips your passwords</h3>
           <p>Items that password managers like 1Password and Bitwarden mark as secret are never recorded.</p>
-        </div>
-        <div class="card">
-          <div class="icon">🧹</div>
-          <h3>Cleans up after itself</h3>
-          <p>Entries expire after 24 hours, and the history keeps at most 200 items.</p>
         </div>
         <div class="card">
           <div class="icon">🪶</div>

@@ -18,6 +18,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     /// Entries shown directly in the menu; older ones go into submenus of this size.
     private let pageSize = 10
     private let maxTitleLength = 60
+    private let maxThumbnailSize = NSSize(width: 96, height: 40)
 
     init(clipboard: ClipboardManager, auth: AuthenticationManager) {
         self.clipboard = clipboard
@@ -161,12 +162,29 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     }
 
     private func historyItem(_ entry: ClipboardItem, index: Int) -> NSMenuItem {
-        let text = clipboard.content(of: entry).map(preview) ?? "⚠︎ Unable to decrypt"
+        let title: String
+        var thumbnail: NSImage?
+        switch entry.kind {
+        case .text:
+            title = clipboard.text(of: entry).map(preview) ?? "⚠︎ Unable to decrypt"
+        case .image(let width, let height, _):
+            title = "Image, \(width) × \(height)"
+            thumbnail = clipboard.thumbnail(of: entry)
+            thumbnail.map(fitInMenu)
+        }
         // 1–9 then 0, like the number row; pressing it while the menu is open picks the entry.
         let key = index < 9 ? "\(index + 1)" : (index == 9 ? "0" : "")
-        let menuItem = item(text, action: #selector(select(_:)), key: key, modifiers: [])
+        let menuItem = item(title, action: #selector(select(_:)), key: key, modifiers: [])
+        menuItem.image = thumbnail
         menuItem.representedObject = entry.id
         return menuItem
+    }
+
+    /// Scales a thumbnail down to menu size, keeping its proportions.
+    private func fitInMenu(_ image: NSImage) {
+        guard image.size.width > 0, image.size.height > 0 else { return }
+        let scale = min(1, maxThumbnailSize.width / image.size.width, maxThumbnailSize.height / image.size.height)
+        image.size = NSSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
     }
 
     /// One line, trimmed, at most `maxTitleLength` characters.
