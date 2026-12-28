@@ -44,6 +44,7 @@ jobs:
           ./build-app.sh
           lipo -archs "Secure Clipboard.app/Contents/MacOS/SecureClipboard" | grep -qx arm64
           codesign --verify --verbose "Secure Clipboard.app"
+          codesign -dv "Secure Clipboard.app" 2>&1 | grep -E "flags=.*runtime"
 
       - name: Zip app
         # ditto keeps the code signature and permissions intact.

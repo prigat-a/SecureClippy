@@ -38,6 +38,7 @@ Any feedback, big or small, is welcome. Thank you!
 - Clear-all and manual lock
 - Unlock with Touch ID, or the account password if Touch ID isn't available
 - Every entry encrypted with AES-256-GCM; it's decrypted only to show or copy it
+- While locked, the key to read the history isn't in the app's memory; the Secure Enclave releases it only after Touch ID or your password
 - Skips items that password managers mark as concealed or transient
 - Locks itself after a period of inactivity you choose (default 5 minutes), and whenever the screen locks or the Mac sleeps
 - Entries expire after 24 hours; history is capped at 200 items
@@ -84,8 +85,10 @@ Because `build-app.sh` signs ad-hoc, macOS treats every rebuild as a new app. Af
 ## How it works
 
 - The pasteboard's `changeCount` is checked every 0.5 s. Contents are only read when it changes, and the timer has tolerance so macOS can batch its wakeups.
-- Each new entry (text, or an image as PNG plus a small thumbnail) is sealed with AES-GCM using a random 256-bit key created at launch and held only in memory. Only the ciphertext and a SHA-256 digest (used to skip duplicates) are kept.
-- Nothing is written to disk. Quitting the app throws away the key and the whole history.
+- Each new entry (text, or an image as PNG plus a small thumbnail) is sealed with AES-256-GCM under its own single-use key, derived (X25519, HKDF) from a public key. So copying can be recorded while the app is locked without the app being able to read it back. A SHA-256 digest, used to skip duplicates, is sealed the same way.
+- The matching private key is encrypted to a Secure Enclave key made at each launch, which the Enclave only uses after Touch ID or your password. Unlocking puts the private key in memory; locking drops it.
+- The app is signed with the hardened runtime, which restricts other processes from attaching to it or injecting code.
+- The app writes none of the history to disk, only your lock-time setting. Quitting the app throws away the key and the whole history.
 - Copying continues to be recorded while the app is locked (that's the point of a clipboard manager), but entries can't be viewed until you unlock.
 - Failed-attempt limits and lockout are handled by macOS's LocalAuthentication.
 
@@ -116,7 +119,11 @@ These tools look for known kinds of mistakes. They don't replace a professional 
 
 ## Limitations
 
-- The key lives in the same process as the ciphertext, so encryption protects against casual memory inspection and crash dumps, not against an attacker who can read the app's memory while it runs.
+- While the history is unlocked, the key is in the app's memory, so an attacker who can read that memory (for example with root access) can read the history. A key taken this way also opens entries recorded later, until the app is restarted.
+- While locked, the number, times, types and sizes of entries aren't hidden, only their contents.
+- The newest copied item is also on the macOS clipboard itself, which this app doesn't encrypt.
+- macOS can move any app's memory to disk (swap, hibernation). The app doesn't prevent that.
+- Without a working Secure Enclave, nothing is recorded.
 - Decrypted text and thumbnails shown in the UI are normal Swift and AppKit objects and can't be reliably wiped from memory.
 - Files copied in Finder aren't recorded, only their names.
 - When an app copies both text and a picture of it (Word, Excel), only the text is kept.

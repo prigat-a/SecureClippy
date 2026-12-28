@@ -26,6 +26,9 @@ jobs:
       - name: Show toolchain
         run: swift --version
 
+      - name: Test
+        run: swift test
+
       - name: Build release (arm64)
         run: swift build -c release --arch arm64
 
@@ -39,3 +42,11 @@ jobs:
         run: |
           ./build-app.sh
           codesign --verify --verbose "Secure Clipboard.app"
+          codesign -dv "Secure Clipboard.app" 2>&1 | grep -E "flags=.*runtime"
+
+      - name: Check the app starts
+        run: |
+          "Secure Clipboard.app/Contents/MacOS/SecureClipboard" &
+          APP_PID=$!
+          sleep 5
+          kill "$APP_PID"

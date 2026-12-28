@@ -14,7 +14,8 @@ cp "$BIN" "$APP/Contents/MacOS/SecureClipboard"
 cp SecureClipboard/Info.plist "$APP/Contents/Info.plist"
 strip -x "$APP/Contents/MacOS/SecureClipboard"
 
-# Ad-hoc signature so macOS will run it locally.
-codesign --force --sign - "$APP"
+# Ad-hoc signature so macOS will run it locally. The hardened runtime stops
+# other processes from attaching to the app or injecting libraries into it.
+codesign --force --options runtime --sign - "$APP"
 
 echo "Built $PWD/$APP"
