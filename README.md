@@ -2,6 +2,10 @@
 
 A small, lightweight clipboard history app for Apple Silicon Macs. It keeps the text and images you copy, including screenshots. History is locked behind Touch ID and is only ever kept encrypted in memory.
 
+[![Build](https://github.com/prigat-a/SecureClippy/actions/workflows/build.yml/badge.svg)](https://github.com/prigat-a/SecureClippy/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/prigat-a/SecureClippy)](https://github.com/prigat-a/SecureClippy/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 > [!WARNING]
 > **Disclaimer: I'm a vibecoder, not a security expert.** This app was built with the help of AI tools and has not been professionally audited. It is provided as-is, without any warranty (see [LICENSE](LICENSE)). **If you use it, you do so at your own risk and are responsible for any consequences**, including for any sensitive data you copy while it's running.
 
@@ -26,7 +30,7 @@ A clipboard manager sees everything you copy, so it should be checked by more ey
 - **Review the code**, especially the encryption in [ClipboardManager.swift](SecureClipboard/ClipboardManager.swift) and the unlock flow in [AuthenticationManager.swift](SecureClipboard/AuthenticationManager.swift)
 - **Test it** on your Mac and macOS version, and with your password manager
 - **Report problems** by [opening an issue](../../issues). Please report security issues privately via [GitHub security advisories](../../security/advisories/new) rather than in a public issue
-- **Send fixes** as pull requests
+- **Send fixes** as pull requests; [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test
 
 Any feedback, big or small, is welcome. Thank you!
 
@@ -53,6 +57,8 @@ Any feedback, big or small, is welcome. Thank you!
 ## Building and running
 
 ```bash
+git clone https://github.com/prigat-a/SecureClippy.git
+cd SecureClippy
 swift build -c release --arch arm64
 ```
 
@@ -98,13 +104,13 @@ Automatic, on GitHub:
 
 - **Dependencies:** the app uses only Apple's own frameworks, no third-party libraries. Dependabot watches the GitHub Actions used to build it.
 - **Secrets:** GitHub scans the repository for known kinds of leaked keys and tokens, and blocks pushes that contain them.
+- **App code:** [CodeQL](https://codeql.github.com)'s security rules scan the Swift code on every change; any finding fails the check.
 - **Build workflows:** CodeQL scans them on every change and once a week. The actions they use are pinned to exact commits.
 - **Changes to `main`:** need a pull request and a passing build.
 - **Downloads:** releases after 1.0.2 carry a signed record of the commit and workflow that built them.
 
 Run by hand:
 
-- **App code:** the Swift code is scanned with [CodeQL](https://codeql.github.com)'s security rules. Last run on 27 December 2026, with no findings.
 - **Git history and workflows:** scanned with [gitleaks](https://github.com/gitleaks/gitleaks) and [zizmor](https://github.com/zizmorcore/zizmor). You can run both yourself:
 
 ```bash
@@ -131,4 +137,4 @@ These tools look for known kinds of mistakes. They don't replace a professional 
 
 ## License
 
-MIT License
+[MIT](LICENSE)
