@@ -9,6 +9,7 @@ let package = Package(
             name: "SecureClipboard",
             path: "SecureClipboard",
             exclude: ["Info.plist"]
-        )
+        ),
+        .testTarget(name: "SecureClipboardTests", dependencies: ["SecureClipboard"]),
     ]
 )

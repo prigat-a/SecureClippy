@@ -5,10 +5,10 @@ import ImageIO
 
 /// Watches the general pasteboard and keeps an in-memory, encrypted history.
 ///
-/// Plaintext is never stored: each entry holds only its AES-GCM ciphertext and a
-/// SHA-256 digest (used to skip duplicates). Text and images are decrypted on
-/// demand, only when the unlocked UI shows them or copies them back to the
-/// pasteboard.
+/// Plaintext is never stored: each entry holds only data sealed by the `Vault`.
+/// Text and images are decrypted on demand, only when the unlocked UI shows
+/// them or copies them back to the pasteboard. While the vault is locked,
+/// entries can be added but not read.
 final class ClipboardManager {
     private(set) var clipboardItems: [ClipboardItem] = []
 
@@ -32,13 +32,17 @@ final class ClipboardManager {
         NSPasteboard.PasteboardType("com.agilebits.onepassword"),
     ]
 
-    private let encryptionKey = SymmetricKey(size: .bits256)
+    private let vault: Vault
     private let pasteboard: NSPasteboard
     private var lastChangeCount: Int
     private var pollTimer: Timer?
     private var cleanupTimer: Timer?
 
-    init(pasteboard: NSPasteboard = .general) {
+    /// Set when something was recorded while locked, when it couldn't be compared.
+    private var mayHaveDuplicates = false
+
+    init(vault: Vault, pasteboard: NSPasteboard = .general) {
+        self.vault = vault
         self.pasteboard = pasteboard
         // Start from the current state so whatever was already on the
         // clipboard at launch isn't recorded (and isn't cleared either).
@@ -63,7 +67,7 @@ final class ClipboardManager {
 
     // MARK: - Monitoring
 
-    private func checkClipboard() {
+    func checkClipboard() {
         // changeCount is cheap to read; only touch the contents when it moves.
         let changeCount = pasteboard.changeCount
         guard changeCount != lastChangeCount else { return }
@@ -111,19 +115,24 @@ final class ClipboardManager {
             kCGImageSourceThumbnailMaxPixelSize: thumbnailPixels,
         ]
         guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let thumbnailPNG = NSBitmapImageRep(cgImage: thumbnail).representation(using: .png, properties: [:]),
-              let sealedThumbnail = seal(thumbnailPNG) else { return }
-        record(png, kind: .image(width: width, height: height, encryptedThumbnail: sealedThumbnail))
+              let thumbnailPNG = NSBitmapImageRep(cgImage: thumbnail).representation(using: .png, properties: [:]) else { return }
+        record(png, kind: .image(width: width, height: height), thumbnail: thumbnailPNG)
     }
 
-    private func record(_ plaintext: Data, kind: ClipboardItem.Kind) {
+    private func record(_ plaintext: Data, kind: ClipboardItem.Kind, thumbnail: Data = Data()) {
         let digest = Data(SHA256.hash(data: plaintext))
 
-        // Copying the same thing again moves it to the top instead of duplicating it.
-        clipboardItems.removeAll { $0.digest == digest }
+        // The digest is sealed too: on its own it would let someone test guesses
+        // at short entries such as PINs.
+        guard let sealed = vault.seal([plaintext, digest, thumbnail]) else { return }
 
-        guard let sealed = seal(plaintext) else { return }
-        clipboardItems.insert(ClipboardItem(kind: kind, encryptedContent: sealed, digest: digest), at: 0)
+        // Copying the same thing again moves it to the top instead of duplicating it.
+        if vault.isUnlocked {
+            clipboardItems.removeAll { vault.open($0.sealed, part: ClipboardItem.digestPart) == digest }
+        } else {
+            mayHaveDuplicates = true
+        }
+        clipboardItems.insert(ClipboardItem(kind: kind, sealed: sealed), at: 0)
 
         if clipboardItems.count > maxItemCount {
             clipboardItems.removeLast(clipboardItems.count - maxItemCount)
@@ -131,39 +140,40 @@ final class ClipboardManager {
         var imageBytes = 0
         clipboardItems.removeAll { item in
             guard case .image = item.kind else { return false }
-            imageBytes += item.encryptedContent.count
+            imageBytes += item.sealed.parts[ClipboardItem.contentPart].count
             return imageBytes > maxTotalImageBytes
         }
     }
 
-    // MARK: - Encryption
-
-    private func seal(_ plaintext: Data) -> Data? {
-        try? AES.GCM.seal(plaintext, using: encryptionKey).combined
-    }
-
-    private func open(_ sealed: Data) -> Data? {
-        guard let box = try? AES.GCM.SealedBox(combined: sealed) else { return nil }
-        return try? AES.GCM.open(box, using: encryptionKey)
+    /// Drops older copies of entries recorded while locked. Does nothing until unlocked.
+    func removeDuplicates() {
+        guard mayHaveDuplicates, vault.isUnlocked else { return }
+        mayHaveDuplicates = false
+        var seen = Set<Data>()
+        clipboardItems.removeAll { item in
+            guard let digest = vault.open(item.sealed, part: ClipboardItem.digestPart) else { return false }
+            return !seen.insert(digest).inserted
+        }
     }
 
     // MARK: - Access
 
-    /// Decrypts a text entry. Returns nil for images, or if the ciphertext can't be opened.
+    /// Decrypts a text entry. Returns nil for images, while locked, or if it can't be opened.
     func text(of item: ClipboardItem) -> String? {
-        guard case .text = item.kind, let data = open(item.encryptedContent) else { return nil }
+        guard case .text = item.kind, let data = vault.open(item.sealed, part: ClipboardItem.contentPart) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    /// Decrypts an image entry's thumbnail. Returns nil for text.
+    /// Decrypts an image entry's thumbnail. Returns nil for text, or while locked.
     func thumbnail(of item: ClipboardItem) -> NSImage? {
-        guard case .image(_, _, let encryptedThumbnail) = item.kind,
-              let data = open(encryptedThumbnail) else { return nil }
+        guard case .image = item.kind,
+              let data = vault.open(item.sealed, part: ClipboardItem.thumbnailPart) else { return nil }
         return NSImage(data: data)
     }
 
-    func copyToClipboard(_ item: ClipboardItem) {
-        guard let data = open(item.encryptedContent) else { return }
+    /// Returns false, leaving the pasteboard alone, if the entry can't be decrypted.
+    func copyToClipboard(_ item: ClipboardItem) -> Bool {
+        guard let data = vault.open(item.sealed, part: ClipboardItem.contentPart) else { return false }
         pasteboard.clearContents()
         switch item.kind {
         case .text: pasteboard.setData(data, forType: .string)
@@ -174,6 +184,7 @@ final class ClipboardManager {
         if let index = clipboardItems.firstIndex(where: { $0.id == item.id }) {
             clipboardItems.insert(clipboardItems.remove(at: index), at: 0)
         }
+        return true
     }
 
     func removeItem(_ item: ClipboardItem) {
@@ -193,14 +204,19 @@ final class ClipboardManager {
 struct ClipboardItem: Identifiable {
     enum Kind {
         case text
-        /// Size in pixels, shown in the menu. The full image is `encryptedContent`, as PNG.
-        case image(width: Int, height: Int, encryptedThumbnail: Data)
+        /// Size in pixels, shown in the menu. The content and thumbnail are PNG.
+        case image(width: Int, height: Int)
     }
+
+    /// Positions in `sealed`.
+    static let contentPart = 0
+    /// SHA-256 of the content, to find duplicates.
+    static let digestPart = 1
+    /// Empty for text.
+    static let thumbnailPart = 2
 
     let id = UUID()
     let kind: Kind
-    let encryptedContent: Data
-    /// SHA-256 of the plaintext, for de-duplication without keeping the plaintext.
-    let digest: Data
+    let sealed: Vault.Sealed
     let timestamp = Date()
 }

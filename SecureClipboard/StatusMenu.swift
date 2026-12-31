@@ -88,6 +88,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
 
         if auth.isAuthenticated {
+            clipboard.removeDuplicates()
             addHistory(to: menu)
             menu.addItem(.separator())
             menu.addItem(item("Clear History", action: #selector(clearHistory),
@@ -152,13 +153,25 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         return parent
     }
 
+    /// Runs shortly after the menu closes, see `menuDidClose`.
+    private var cleanup: DispatchWorkItem?
+
+    func menuWillOpen(_ menu: NSMenu) {
+        cleanup?.cancel()
+    }
+
     func menuDidClose(_ menu: NSMenu) {
-        guard auth.isAuthenticated else { return }
-        if auth.lockTimeout == 0 {
-            auth.logout() // "Immediately": every opening needs Touch ID
-        } else {
-            auth.noteActivity()
+        auth.noteActivity()
+        // The chosen entry's action runs after this and still needs the key, so
+        // wait a moment before locking and dropping the decrypted titles.
+        cleanup?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.menu.removeAllItems() // rebuilt on the next opening
+            if self.auth.lockTimeout == 0 { self.auth.logout() } // "Immediately"
         }
+        cleanup = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     private func historyItem(_ entry: ClipboardItem, index: Int) -> NSMenuItem {
@@ -167,7 +180,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         switch entry.kind {
         case .text:
             title = clipboard.text(of: entry).map(preview) ?? "⚠︎ Unable to decrypt"
-        case .image(let width, let height, _):
+        case .image(let width, let height):
             title = "Image, \(width) × \(height)"
             thumbnail = clipboard.thumbnail(of: entry)
             thumbnail.map(fitInMenu)
@@ -218,8 +231,11 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     @objc private func select(_ sender: NSMenuItem) {
         userInteracted = true
         guard let id = sender.representedObject as? UUID,
-              let entry = clipboard.clipboardItems.first(where: { $0.id == id }) else { return }
-        clipboard.copyToClipboard(entry)
+              let entry = clipboard.clipboardItems.first(where: { $0.id == id }),
+              clipboard.copyToClipboard(entry) else {
+            NSSound.beep() // locked or expired while the menu was open
+            return
+        }
 
         // Sending ⌘V to another app needs Accessibility permission. Without it
         // the entry is still on the clipboard and a manual ⌘V pastes it.

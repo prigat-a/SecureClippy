@@ -14,9 +14,14 @@ final class AuthenticationManager {
     private static let lockTimeoutKey = "lockTimeout"
     private static let defaultLockTimeout: TimeInterval = 5 * 60
 
-    private(set) var isAuthenticated = false
-    private var isAuthenticating = false
+    /// Unlocked means the vault's key is in memory; locking drops it.
+    var isAuthenticated: Bool { vault.isUnlocked }
+
+    private let vault: Vault
+    /// The Touch ID prompt being shown, if any.
+    private var pendingContext: LAContext?
     private var lastUsed = Date()
+    private var idleTimer: Timer?
     private var observers: [NSObjectProtocol] = []
 
     /// Idle time before Touch ID is needed again: 0 = every time, nil = never
@@ -30,22 +35,34 @@ final class AuthenticationManager {
         }
         set {
             UserDefaults.standard.set(newValue ?? -1, forKey: Self.lockTimeoutKey)
+            noteActivity()
         }
     }
 
     /// Call whenever the history is used, to restart the idle countdown.
     func noteActivity() {
         lastUsed = Date()
+        idleTimer?.invalidate()
+        idleTimer = nil
+        guard isAuthenticated, let timeout = lockTimeout else { return }
+        // "Immediately" locks when the menu closes; the minute is for when
+        // the menu never opened after unlocking.
+        let timer = Timer.scheduledTimer(withTimeInterval: timeout > 0 ? timeout : 60, repeats: false) { [weak self] _ in
+            self?.logout()
+        }
+        timer.tolerance = 5
+        idleTimer = timer
     }
 
     /// Locks if the history has been idle for longer than `lockTimeout`.
-    /// Checked whenever the menu is about to open, so no timer has to run.
+    /// Checked whenever the menu is about to open, in case the timer is late.
     func lockIfIdle() {
         guard isAuthenticated, let timeout = lockTimeout, timeout > 0 else { return }
         if Date().timeIntervalSince(lastUsed) >= timeout { logout() }
     }
 
-    init() {
+    init(vault: Vault) {
+        self.vault = vault
         // Lock whenever the screen locks or the Mac goes to sleep.
         observers.append(DistributedNotificationCenter.default().addObserver(
             forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main
@@ -56,6 +73,7 @@ final class AuthenticationManager {
     }
 
     deinit {
+        idleTimer?.invalidate()
         observers.forEach {
             DistributedNotificationCenter.default().removeObserver($0)
             NSWorkspace.shared.notificationCenter.removeObserver($0)
@@ -64,10 +82,12 @@ final class AuthenticationManager {
 
     /// Uses Touch ID when available and falls back to the account password.
     /// Retry limits and lockout are enforced by the system, which (unlike an
-    /// in-app counter) survive restarting the app.
+    /// in-app counter) survive restarting the app. The Secure Enclave checks the
+    /// result itself before releasing the key, so it can't be skipped by
+    /// changing this app's state.
     func authenticate(completion: ((Bool) -> Void)? = nil) {
         if isAuthenticated { completion?(true); return }
-        guard !isAuthenticating else { return }
+        guard pendingContext == nil else { return }
 
         let context = LAContext()
         var error: NSError?
@@ -77,24 +97,52 @@ final class AuthenticationManager {
             return
         }
 
-        isAuthenticating = true
-        context.evaluatePolicy(.deviceOwnerAuthentication,
-                               localizedReason: "access your clipboard history") { [weak self] success, error in
+        let lockedKey: Vault.LockedKey
+        let accessControl: SecAccessControl
+        do {
+            lockedKey = try vault.lockedKey()
+            accessControl = try EnclaveRootKey.accessControl()
+        } catch {
+            showError(error.localizedDescription)
+            completion?(false)
+            return
+        }
+
+        pendingContext = context
+        context.evaluateAccessControl(accessControl, operation: .useKeyKeyExchange,
+                                      localizedReason: "access your clipboard history") { [weak self] success, error in
+            // Still off the main thread, which the Enclave would otherwise block.
+            let result = Result {
+                guard success else { throw error ?? LAError(.authenticationFailed) }
+                return try lockedKey.unwrap(context: context)
+            }
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.isAuthenticating = false
-                self.isAuthenticated = success
-                if success { self.lastUsed = Date() }
-                if !success, let error, !Self.isCancellation(error) {
-                    self.showError(error.localizedDescription)
+                context.invalidate()
+                // The Mac may have locked in the meantime; then stay locked.
+                guard let self, self.pendingContext === context else {
+                    completion?(false)
+                    return
                 }
-                completion?(success)
+                self.pendingContext = nil
+                switch result {
+                case .success(let key):
+                    self.vault.unlock(with: key)
+                    self.noteActivity()
+                    completion?(true)
+                case .failure(let error):
+                    if !Self.isCancellation(error) { self.showError(error.localizedDescription) }
+                    completion?(false)
+                }
             }
         }
     }
 
     func logout() {
-        isAuthenticated = false
+        pendingContext?.invalidate()
+        pendingContext = nil
+        idleTimer?.invalidate()
+        idleTimer = nil
+        vault.lock()
     }
 
     private static func isCancellation(_ error: Error) -> Bool {

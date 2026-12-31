@@ -4,8 +4,9 @@ import Carbon.HIToolbox
 /// Menu bar app: no window, no Dock icon. Plain AppKit (no SwiftUI) keeps
 /// memory use and launch time down.
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let clipboardManager = ClipboardManager()
-    private let authManager = AuthenticationManager()
+    private let vault = Vault()
+    private lazy var clipboardManager = ClipboardManager(vault: vault)
+    private lazy var authManager = AuthenticationManager(vault: vault)
     private var statusMenu: StatusMenuController?
     private var hotKey: HotKey?
 
